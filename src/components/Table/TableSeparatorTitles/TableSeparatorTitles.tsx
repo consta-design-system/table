@@ -1,8 +1,8 @@
 import './TableSeparatorTitles.css';
 
+import { reatomFactoryComponent } from '@consta/uikit/__internal__/src/utils/state/reatomFactoryComponent';
 import { Text } from '@consta/uikit/Text';
 import { AtomLike } from '@reatom/core';
-import { reatomFactoryComponent } from '@reatom/react';
 import React, { memo } from 'react';
 
 import { cn } from '##/utils/bem';

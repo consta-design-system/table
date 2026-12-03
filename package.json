@@ -14,9 +14,9 @@
   ],
   "peerDependencies": {
     "@consta/icons": "^1.7.1",
-    "@consta/uikit": "https://pkg.pr.new/consta-design-system/uikit/@consta/uikit@5a72ae3",
+    "@consta/uikit": "^5.34.0",
     "@reatom/core": "^1001.3.0",
-    "@reatom/react": "https://pkg.pr.new/@reatom/react@8e287d5"
+    "@reatom/react": "^1001.0.1"
   },
   "files": [
     "*",

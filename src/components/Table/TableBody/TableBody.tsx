@@ -7,10 +7,10 @@ import {
   propAction,
   resizeObservedAtom,
 } from '@consta/uikit/__internal__/src/utils/state';
+import { reatomFactoryComponent } from '@consta/uikit/__internal__/src/utils/state/reatomFactoryComponent';
 import { cnMixScrollBar } from '@consta/uikit/MixScrollBar';
 import { getElementSize } from '@consta/uikit/useResizeObserved';
 import { action, atom, AtomLike, computed, wrap } from '@reatom/core';
-import { reatomFactoryComponent } from '@reatom/react';
 import React, { memo } from 'react';
 
 import { cn } from '##/utils/bem';

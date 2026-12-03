@@ -1,7 +1,7 @@
 import { Example } from '@consta/stand';
+import { reatomFactoryComponent } from '@consta/uikit/__internal__/src/utils/state/reatomFactoryComponent';
 import { Checkbox } from '@consta/uikit/Checkbox';
 import { abortVar, action, atom, computed } from '@reatom/core';
-import { reatomFactoryComponent } from '@reatom/react';
 import React from 'react';
 
 import { DataCell } from '##/components/DataCell';

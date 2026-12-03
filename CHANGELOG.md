@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.9.0 (03/12/2026)
+Самое важное:
+- В `Table` добавили возможность объединения ячеек по вертикали
+- В `Table` добавили колбэк `onAfterResize`, для возможности получения размеров всех колонок после ресайза.
+- Обновили `reatom` до v1000, переписали все компоненты под новую версию, производительность компонентов сильно подросла.
+
+---
+
+- [fix: reatomFactoryComponent (#47)](https://github.com/consta-design-system/table/commit/6c8cb276c2083a4c0071b2fc5d26c6a09b99e9f0) - [@gizeasy](https://github.com/gizeasy)
+- [feat: remove react-transition-group (#46)](https://github.com/consta-design-system/table/commit/4d5dc7478f4915390bc612f8a289f92727ff7a89) - [@gizeasy](https://github.com/gizeasy)
+- [feat(Table): add mergeCell(45)](https://github.com/consta-design-system/table/pull/45) - [@gizeasy](https://github.com/gizeasy)
+- [feat: refactor with reatom (#44)](https://github.com/consta-design-system/table/commit/96120925129ead8702bb2d947325e5428b8a861d) - [@gizeasy](https://github.com/gizeasy)
+- [feat(Table): add onAfterResize (#43)](https://github.com/consta-design-system/table/commit/974e08bd72ba1c5a4ab6178d247b83589d35b9fd) - [@INGWVR](https://github.com/INGWVR)
+
+--------------------
+
 ## v0.8.1 (20/05/2026)
 - [fix(Table): table pinned (#41)](https://github.com/consta-design-system/table/commit/265e0c3fe7f26ec0023ec3e79eccb2716c5e9e5e) - [@ShavrinAleksei](https://github.com/ShavrinAleksei)
 - [chore(linters): update stylelint, enable linters in github actions (#39)](https://github.com/consta-design-system/table/commit/37c142edcc6373e143d0ae8208faaedcd0f8edc8) - [@baevm](https://github.com/baevm)

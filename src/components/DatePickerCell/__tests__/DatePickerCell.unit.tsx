@@ -10,7 +10,7 @@ import { reatomContext } from '@reatom/react';
 import { act, fireEvent } from '@testing-library/react';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { cnDataCell } from '##/components/DataCell';
 
@@ -26,13 +26,27 @@ const testId = cnDatePickerCell();
 
 type AttachmentProps = React.ComponentProps<typeof DatePickerCell>;
 
+/**
+ * Root используется повторно, пока контейнер не сменился (createRoot() из uikit
+ * создаёт новый блок на каждый тест): повторный ReactDOM.createRoot() на том
+ * же узле роняет React-предупреждение и теряет обновления при rerender.
+ */
+let root: ReactDOM.Root | null = null;
+let rootContainer: Element | null = null;
+
 const renderComponent = (props: AttachmentProps) => {
-  const root = ReactDOM.createRoot(
-    document.querySelector(`*[data-test-block=${testRootId()}]`)!,
-  );
+  const container = document.querySelector(
+    `*[data-test-block=${testRootId()}]`,
+  ) as Element;
+
+  if (!root || rootContainer !== container) {
+    root?.unmount();
+    root = ReactDOM.createRoot(container);
+    rootContainer = container;
+  }
 
   act(() => {
-    root.render(
+    root?.render(
       <reatomContext.Provider value={top()}>
         <Theme preset={presetGpnDefault}>
           <DatePickerCell data-testid={testId} {...props} />
@@ -41,6 +55,19 @@ const renderComponent = (props: AttachmentProps) => {
     );
   });
 };
+
+/**
+ * Размонтирование до teardown'а createRoot(): иначе висящие root'ы и их
+ * обработчики mousedown остаются на document и обновляют уже удалённые
+ * контейнеры, что роняет removeChild и задерживает рендер следующего теста.
+ */
+afterEach(() => {
+  act(() => {
+    root?.unmount();
+  });
+  root = null;
+  rootContainer = null;
+});
 
 /**
  * Для не-дефолтных типов ComponentProps разворачивает generic в тип с
@@ -63,10 +90,27 @@ const getField = () =>
 /** Поле ввода в режиме редактирования. */
 const getInput = () => getRender().querySelector('input') as HTMLInputElement;
 
+/** Все поля ввода в режиме редактирования (у range-типов их два). */
+const getInputs = () =>
+  Array.from(getRender().querySelectorAll('input')) as HTMLInputElement[];
+
 const getOutside = () =>
   document.querySelector(
     `*[data-test-block=${testOutsideId()}]`,
   ) as HTMLDivElement;
+
+/**
+ * Выпадающий календарь: DatePicker рендерит его в портале за пределами
+ * тестового блока, поэтому искать нужно по всему document.
+ */
+const getDropdown = () =>
+  document.querySelector(`.${cnDatePickerCell('Dropdown')}`);
+
+/** Кнопка дня в календаре. */
+const getDayButton = (day: string) =>
+  Array.from(getDropdown()?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent?.trim() === day,
+  );
 
 /** Переключает ячейку в режим редактирования двойным кликом. */
 const enterEditMode = async () => {
@@ -74,7 +118,19 @@ const enterEditMode = async () => {
   await wrap(tick());
 };
 
+/**
+ * Второй tick нужен для открытия календаря: dropdownOpen выставляется
+ * эффектом после sleep(1), а tick() flush'ит только rAF и sleep(0).
+ */
+const enterEditModeWithDropdown = async () => {
+  fireEvent.doubleClick(getRender());
+  await wrap(tick());
+  await wrap(tick());
+};
+
 const value = new Date(2020, 0, 15);
+const withTime = new Date(2020, 0, 15, 12, 30, 45);
+const rangeEnd = new Date(2020, 0, 20);
 
 describe('Компонент DatePickerCell', () => {
   describe('рендер корневого элемента', () => {
@@ -200,6 +256,53 @@ describe('Компонент DatePickerCell', () => {
           getRender().querySelector(`.${cnDataCell('ContentSlot')}`),
         ).toBeNull();
       }));
+
+    test('должен использовать резервный формат при некорректном format', () =>
+      context.start(async () => {
+        // date-fns бросает RangeError на 'ZZZ', formatDate должен вернуться
+        // к формату по умолчанию, а не уронить рендер ячейки.
+        renderComponent({ value, format: 'ZZZ' });
+
+        expect(getRender().textContent).toContain('15.01.2020');
+      }));
+
+    test('не должен рендерить разделитель для диапазона с одним значением', () =>
+      context.start(async () => {
+        renderComponentRaw({ value: [value, null], type: 'date-range' });
+
+        expect(getRender().textContent).toBe('15.01.2020');
+      }));
+
+    test('должен рендерить пустой контент для пустого диапазона', () =>
+      context.start(async () => {
+        renderComponentRaw({ value: [], type: 'date-range' });
+
+        expect(getRender().textContent).toBe('');
+        expect(
+          getRender().querySelector(`.${cnDataCell('ContentSlot')}`),
+        ).toBeTruthy();
+      }));
+
+    test('должен вызывать readModeRender с массивом для диапазона', () =>
+      context.start(async () => {
+        const readModeRender = vi.fn();
+
+        renderComponentRaw({
+          value: [value, rangeEnd],
+          type: 'date-range',
+          readModeRender,
+        });
+
+        expect(readModeRender).toHaveBeenCalledWith([value, rangeEnd]);
+      }));
+
+    test('не должен рендерить leftSide и rightSide в режиме чтения', () =>
+      context.start(async () => {
+        renderComponent({ value, leftSide: 'от', rightSide: 'до' });
+
+        expect(getRender().textContent).not.toContain('от');
+        expect(getRender().textContent).not.toContain('до');
+      }));
   });
 
   describe('режим редактирования (edit mode)', () => {
@@ -280,6 +383,57 @@ describe('Компонент DatePickerCell', () => {
         expect(getRender()).not.toHaveClass(
           ...cnDataCell({ indicator: true }).split(' '),
         );
+      }));
+    test('должен задавать data-cell-status=warning при status=warning', () =>
+      context.start(async () => {
+        renderComponent({ value, status: 'warning' });
+        await wrap(enterEditMode());
+        expect(getRender().getAttribute('data-cell-status')).toBe('warning');
+      }));
+    test('должен сбрасывать data-cell-status и возвращать indicator после выхода', () =>
+      context.start(async () => {
+        renderComponent({ value, status: 'warning', indicator: 'alert' });
+        await wrap(enterEditMode());
+        expect(getRender().getAttribute('data-cell-status')).toBe('warning');
+
+        fireEvent.keyDown(getRender(), { key: 'Escape' });
+        await wrap(tick());
+
+        expect(getRender().getAttribute('data-cell-status')).toBeNull();
+        expect(getRender()).toHaveClass(
+          ...cnDataCell({ indicator: true }).split(' '),
+        );
+      }));
+    test('двойной клик по самому полю оставляет режим редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditMode());
+
+        fireEvent.doubleClick(getField()!);
+        await wrap(tick());
+
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+        expect(document.activeElement).toBe(getInput());
+      }));
+    test('disabled не блокирует вход в режим редактирования, но делает поле недоступным', () =>
+      context.start(async () => {
+        // onDoubleClick защищён только от readonly: disabled-ячейка так же
+        // переходит в режим редактирования, как и в TextFieldCell, и значение
+        // в ней изменить нельзя — поле рендерится с disabled.
+        renderComponent({ value, disabled: true });
+
+        await wrap(enterEditMode());
+
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+        expect(getInput()?.disabled).toBe(true);
+      }));
+    test('должен рендерить пустое поле при входе в режим редактирования без значения', () =>
+      context.start(async () => {
+        renderComponent({ value: null });
+        await wrap(enterEditMode());
+
+        expect(getField()).toBeTruthy();
+        expect(getInput()?.value).toBe('');
       }));
   });
 
@@ -381,9 +535,16 @@ describe('Компонент DatePickerCell', () => {
 
     test('должен рендерить значение для типа date-time', () =>
       context.start(async () => {
-        renderComponentRaw({ value, type: 'date-time' });
+        renderComponentRaw({ value: withTime, type: 'date-time' });
 
-        expect(getRender().textContent).toContain('15.01.2020');
+        expect(getRender().textContent).toBe('15.01.2020 12:30:45');
+      }));
+
+    test('должен рендерить значение для типа time', () =>
+      context.start(async () => {
+        renderComponentRaw({ value: withTime, type: 'time' });
+
+        expect(getRender().textContent).toBe('12:30:45');
       }));
 
     test('должен рендерить диапазон дат для типа date-range', () =>
@@ -395,6 +556,399 @@ describe('Компонент DatePickerCell', () => {
 
         expect(getRender().textContent).toContain('01.01.2020');
         expect(getRender().textContent).toContain('10.01.2020');
+      }));
+
+    test('должен рендерить диапазон с временем для типа date-time-range', () =>
+      context.start(async () => {
+        renderComponentRaw({
+          value: [withTime, new Date(2020, 1, 1, 8, 0, 0)],
+          type: 'date-time-range',
+        });
+
+        expect(getRender().textContent).toBe(
+          '15.01.2020 12:30:45 — 01.02.2020 08:00:00',
+        );
+      }));
+
+    test('должен рендерить диапазон годов для типа year-range', () =>
+      context.start(async () => {
+        renderComponentRaw({
+          value: [new Date(2020, 0, 1), new Date(2021, 0, 1)],
+          type: 'year-range',
+        });
+
+        expect(getRender().textContent).toBe('2020 — 2021');
+      }));
+
+    test('должен рендерить диапазон месяцев для типа month-range', () =>
+      context.start(async () => {
+        renderComponentRaw({
+          value: [new Date(2020, 0, 1), new Date(2020, 1, 1)],
+          type: 'month-range',
+        });
+
+        expect(getRender().textContent).toBe('01.2020 — 02.2020');
+      }));
+  });
+
+  describe('выпадающий календарь', () => {
+    test('должен открывать календарь при входе в режим редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value });
+
+        expect(getDropdown()).toBeNull();
+
+        await wrap(enterEditModeWithDropdown());
+
+        expect(getDropdown()).toBeTruthy();
+      }));
+
+    test('клик по календарю не должен выходить из режима редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditModeWithDropdown());
+
+        // Календарь рендерится в портале: без ignoreClicksElementsAtom
+        // клик по нему попал бы в clickOutsideEffect и закрыл редактирование.
+        fireEvent.mouseDown(getDropdown()!);
+        await wrap(tick());
+
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+      }));
+
+    test('выбор дня в календаре должен вызывать onChange', () =>
+      context.start(async () => {
+        const onChange = vi.fn();
+
+        renderComponent({ value, onChange });
+        await wrap(enterEditModeWithDropdown());
+
+        const dayButton = getDayButton('20');
+
+        expect(dayButton).toBeTruthy();
+
+        fireEvent.click(dayButton!);
+        await wrap(tick());
+
+        expect(onChange).toHaveBeenCalledTimes(1);
+
+        const changed = onChange.mock.calls[0][0] as Date;
+
+        expect(changed).toBeInstanceOf(Date);
+        expect(changed.getMonth()).toBe(0);
+        expect(changed.getDate()).toBe(20);
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+      }));
+
+    test('должен закрывать календарь при выходе из режима редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditModeWithDropdown());
+        expect(getDropdown()).toBeTruthy();
+
+        fireEvent.keyDown(getRender(), { key: 'Escape' });
+        await wrap(tick());
+
+        expect(getDropdown()).toBeNull();
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('false');
+      }));
+
+    test('выход при открытом календаре должен происходить после его закрытия', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditModeWithDropdown());
+
+        fireEvent.keyDown(getRender(), { key: 'Escape' });
+
+        // setFalseDelayed ждёт анимацию закрытия dropdown, поэтому синхронно
+        // режим редактирования ещё активен.
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+
+        await wrap(tick());
+
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('false');
+      }));
+
+    test('клик вне ячейки при открытом календаре должен выйти из режима редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditModeWithDropdown());
+
+        fireEvent.mouseDown(getOutside());
+        await wrap(tick());
+
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('false');
+        expect(getDropdown()).toBeNull();
+      }));
+
+    test('должен пробрасывать dropdownClassName', () =>
+      context.start(async () => {
+        renderComponent({ value, dropdownClassName: 'custom-dropdown' });
+        await wrap(enterEditModeWithDropdown());
+
+        expect(getDropdown()).toHaveClass('custom-dropdown');
+      }));
+
+    test('должен пробрасывать dropdownRef', () =>
+      context.start(async () => {
+        const dropdownRef = React.createRef<HTMLDivElement>();
+
+        renderComponent({ value, dropdownRef });
+        await wrap(enterEditModeWithDropdown());
+
+        expect(dropdownRef.current).toBe(getDropdown());
+      }));
+  });
+
+  describe('диапазон в режиме редактирования', () => {
+    test('должен рендерить два поля с значениями начала и конца', () =>
+      context.start(async () => {
+        renderComponentRaw({
+          value: [value, rangeEnd],
+          type: 'date-range',
+        });
+
+        await wrap(enterEditMode());
+
+        expect(getInputs()).toHaveLength(2);
+        expect(getInputs()[0].value).toBe('15.01.2020');
+        expect(getInputs()[1].value).toBe('20.01.2020');
+      }));
+
+    test('должен вызывать onChange с массивом при вводе в поле начала', () =>
+      context.start(async () => {
+        const onChange = vi.fn();
+
+        renderComponentRaw({
+          value: [value, rangeEnd],
+          type: 'date-range',
+          onChange,
+        });
+
+        await wrap(enterEditMode());
+        fireEvent.input(getInputs()[0], { target: { value: '01.01.2021' } });
+        await wrap(tick());
+
+        expect(onChange).toHaveBeenCalledTimes(1);
+
+        const changed = onChange.mock.calls[0][0] as Date[];
+
+        expect(Array.isArray(changed)).toBe(true);
+        expect(changed[0]).toBeInstanceOf(Date);
+        expect(changed[0]?.getFullYear()).toBe(2021);
+      }));
+
+    test('должен вызывать inputRef, переданный массивом', () =>
+      context.start(async () => {
+        const inputRef = vi.fn();
+
+        renderComponentRaw({
+          value: [value, rangeEnd],
+          type: 'date-range',
+          inputRef: [inputRef],
+        });
+
+        await wrap(enterEditMode());
+        await wrap(tick());
+
+        expect(inputRef).toHaveBeenCalledWith(getInputs()[0]);
+      }));
+  });
+
+  describe('кнопка очистки (withClearButton)', () => {
+    test('не должен рендерить кнопку очистки без withClearButton', () =>
+      context.start(async () => {
+        renderComponent({ value });
+
+        await wrap(enterEditMode());
+        await wrap(tick());
+
+        expect(getField()?.querySelector('button')).toBeNull();
+      }));
+
+    test('должен рендерить кнопку очистки при withClearButton', () =>
+      context.start(async () => {
+        renderComponent({ value, withClearButton: true });
+
+        await wrap(enterEditMode());
+        await wrap(tick());
+
+        expect(getField()?.querySelector('button')).toBeTruthy();
+      }));
+
+    test('клик по кнопке очистки должен вызывать onChange со значением null', () =>
+      context.start(async () => {
+        const onChange = vi.fn();
+
+        renderComponent({ value, withClearButton: true, onChange });
+
+        await wrap(enterEditMode());
+        await wrap(tick());
+
+        fireEvent.click(getField()!.querySelector('button')!);
+        await wrap(tick());
+
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(onChange.mock.calls[0][0]).toBeNull();
+        expect(getRender().getAttribute('data-cell-edit-mode')).toBe('true');
+      }));
+  });
+
+  describe('ошибка ввода (onError)', () => {
+    test('должен вызывать onError при попытке ввести некорректную дату', () =>
+      context.start(async () => {
+        const onError = vi.fn();
+
+        renderComponent({ value, onError });
+
+        await wrap(enterEditMode());
+        fireEvent.keyDown(getInput(), { key: 'Enter' });
+        fireEvent.input(getInput(), { target: { value: '99.99.9999' } });
+        await wrap(tick());
+
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0][0]).toMatchObject({
+          type: 'invalidInputAttempt',
+        });
+      }));
+  });
+
+  describe('проброс свойств в DatePicker', () => {
+    test('должен передавать id и name в поле', () =>
+      context.start(async () => {
+        renderComponent({ value, id: 'cell-id', name: 'cell-name' });
+
+        await wrap(enterEditMode());
+
+        expect(getInput()?.getAttribute('id')).toBe('cell-id');
+        expect(getInput()?.getAttribute('name')).toBe('cell-name');
+      }));
+
+    test('должен передавать tabIndex в поле', () =>
+      context.start(async () => {
+        renderComponent({ value, tabIndex: 5 });
+
+        await wrap(enterEditMode());
+
+        expect(getInput()?.getAttribute('tabindex')).toBe('5');
+      }));
+
+    test('должен передавать ariaLabel в поле', () =>
+      context.start(async () => {
+        renderComponent({ value, ariaLabel: 'Ячейка с датой' });
+
+        await wrap(enterEditMode());
+
+        expect(getInput()?.getAttribute('aria-label')).toBe('Ячейка с датой');
+      }));
+
+    test('должен передавать readOnly в поле', () =>
+      context.start(async () => {
+        renderComponent({ value, readOnly: true });
+
+        await wrap(enterEditMode());
+
+        expect(getInput()?.readOnly).toBe(true);
+      }));
+
+    test('должен рендерить label и caption поля', () =>
+      context.start(async () => {
+        renderComponent({ value, label: 'Дата', caption: 'подсказка' });
+
+        await wrap(enterEditMode());
+
+        expect(getField()?.textContent).toContain('Дата');
+        expect(getField()?.textContent).toContain('подсказка');
+      }));
+
+    test('должен рендерить leftSide и rightSide в режиме редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value, leftSide: 'от', rightSide: 'до' });
+
+        await wrap(enterEditMode());
+
+        expect(getField()?.textContent).toContain('от');
+        expect(getField()?.textContent).toContain('до');
+      }));
+
+    test('должен передавать размер поля в режиме редактирования', () =>
+      context.start(async () => {
+        renderComponent({ value, size: 's' });
+
+        await wrap(enterEditMode());
+
+        expect(getField()).toHaveClass('TextField_size_s');
+      }));
+
+    test('должен использовать clear view у поля', () =>
+      context.start(async () => {
+        renderComponent({ value });
+
+        await wrap(enterEditMode());
+
+        expect(getField()).toHaveClass('TextField_view_clear');
+      }));
+
+    test('не должен пробрасывать isMobile в DOM, если он не задан', () =>
+      context.start(async () => {
+        renderComponent({ value });
+
+        await wrap(enterEditMode());
+
+        expect(getRender().querySelector('[isMobile]')).toBeNull();
+      }));
+
+    test('должен пробрасывать isMobile в DOM при значении', () =>
+      context.start(async () => {
+        renderComponent({ value, isMobile: 1 });
+
+        await wrap(enterEditMode());
+
+        expect(getRender().querySelector('[isMobile]')).toBeTruthy();
+      }));
+
+    test('должен вызывать onFocus и onBlur поля', () =>
+      context.start(async () => {
+        const onFocus = vi.fn();
+        const onBlur = vi.fn();
+
+        renderComponent({ value, onFocus, onBlur });
+
+        await wrap(enterEditMode());
+        fireEvent.focus(getInput());
+        fireEvent.blur(getInput());
+
+        // onFocus вызывается и эффектом фокуса при входе в режим
+        // редактирования, поэтому проверяем только сам факт вызова.
+        expect(onFocus).toHaveBeenCalled();
+        expect(onBlur).toHaveBeenCalledTimes(1);
+      }));
+  });
+
+  describe('жизненный цикл', () => {
+    test('должен обновить режим чтения при смене значения', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        expect(getRender().textContent).toContain('15.01.2020');
+
+        renderComponent({ value: new Date(2021, 5, 7) });
+        await wrap(tick());
+
+        expect(getRender().textContent).toContain('07.06.2021');
+      }));
+
+    test('клик вне ячейки после размонтирования не должен вызывать ошибок', () =>
+      context.start(async () => {
+        renderComponent({ value });
+        await wrap(enterEditMode());
+
+        act(() => {
+          root?.unmount();
+        });
+        root = null;
+        rootContainer = null;
+
+        expect(() => fireEvent.mouseDown(getOutside())).not.toThrow();
       }));
   });
 });
